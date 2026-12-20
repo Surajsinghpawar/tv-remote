@@ -267,9 +267,17 @@ public final class AppPrefs {
                 cur.name = profile.name;
                 cur.type = profile.type;
                 cur.host = profile.host;
+                cur.paired = profile.paired;
                 if (!profile.tailscaleHost.isEmpty()) cur.tailscaleHost = profile.tailscaleHost;
                 if (!profile.mac.isEmpty()) cur.mac = profile.mac;
                 if (!profile.samsungToken.isEmpty()) cur.samsungToken = profile.samsungToken;
+                if (profile.linkedVolumeTvId != null && !profile.linkedVolumeTvId.isEmpty()) {
+                    cur.linkedVolumeTvId = profile.linkedVolumeTvId;
+                }
+                if (profile.lastVolPct >= 0) cur.lastVolPct = profile.lastVolPct;
+                if (profile.pinnedAppsCsv != null && !profile.pinnedAppsCsv.isEmpty()) {
+                    cur.pinnedAppsCsv = profile.pinnedAppsCsv;
+                }
                 profile = cur;
                 replaced = true;
                 break;

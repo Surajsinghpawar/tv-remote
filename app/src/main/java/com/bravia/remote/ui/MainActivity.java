@@ -2455,6 +2455,14 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
                     String route = prefs.isUseTailscale() && !prefs.getActiveTv().tailscaleHost.isEmpty() ? "Tailscale" : prefs.getActiveHost();
                     tvStatusSub.setText(detail != null && detail.startsWith("Connected") ? detail : "Connected · " + route);
                     pairingBanner.setVisibility(View.GONE);
+                    if (TvProfile.TYPE_ANDROID_TV.equals(prefs.getActiveTvType())) {
+                        TvProfile connectedTv = prefs.getActiveTv();
+                        if (!connectedTv.paired) {
+                            connectedTv.paired = true;
+                            prefs.setPaired(true, prefs.getActiveHost());
+                            prefs.upsertAndActivateTv(connectedTv);
+                        }
+                    }
                     if (prefs.isSonyIpControlEnabled()) pollSonyVolume();
                     break;
                 case CONNECTING:
