@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="mute_tv"
+        android:enabled="true"
+        android:icon="@drawable/ic_mute"
+        android:shortcutShortLabel="@string/sc_mute_short"
+        android:shortcutLongLabel="@string/sc_mute_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.bravia.remote"
+            android:targetClass="com.bravia.remote.ui.MainActivity">
+            <extra android:name="shortcut_action" android:value="mute" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="sleep_timer"
+        android:enabled="true"
+        android:icon="@drawable/ic_timer"
+        android:shortcutShortLabel="@string/sc_sleep_short"
+        android:shortcutLongLabel="@string/sc_sleep_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.bravia.remote"
+            android:targetClass="com.bravia.remote.ui.MainActivity">
+            <extra android:name="shortcut_action" android:value="sleep_timer" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="movie_night"
+        android:enabled="true"
+        android:icon="@drawable/ic_bolt"
+        android:shortcutShortLabel="@string/sc_movie_short"
+        android:shortcutLongLabel="@string/sc_movie_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.bravia.remote"
+            android:targetClass="com.bravia.remote.ui.MainActivity">
+            <extra android:name="shortcut_action" android:value="movie_night" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="voice_search"
+        android:enabled="true"
+        android:icon="@drawable/ic_mic"
+        android:shortcutShortLabel="@string/sc_voice_short"
+        android:shortcutLongLabel="@string/sc_voice_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.bravia.remote"
+            android:targetClass="com.bravia.remote.ui.MainActivity">
+            <extra android:name="shortcut_action" android:value="voice" />
+        </intent>
+    </shortcut>
+</shortcuts>

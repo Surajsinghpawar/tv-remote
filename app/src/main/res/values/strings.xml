@@ -4,4 +4,12 @@
     <string name="tile_label">TV Remote</string>
     <string name="widget_label">Universal TV Remote</string>
     <string name="widget_description">Compact pitch-black universal TV remote</string>
+    <string name="sc_mute_short">Mute TV</string>
+    <string name="sc_mute_long">Toggle TV Mute</string>
+    <string name="sc_sleep_short">Sleep Timer</string>
+    <string name="sc_sleep_long">Open TV Sleep Timer</string>
+    <string name="sc_movie_short">Movie Night</string>
+    <string name="sc_movie_long">Netflix &amp; Vol 25%</string>
+    <string name="sc_voice_short">Voice Search</string>
+    <string name="sc_voice_long">Start TV Voice Search</string>
 </resources>

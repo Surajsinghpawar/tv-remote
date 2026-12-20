@@ -228,7 +228,11 @@ public final class RokuClient {
             case RemoteKeyCode.KEYCODE_POWER: return "Power";
             case RemoteKeyCode.KEYCODE_SEARCH: return "Search";
             case RemoteKeyCode.KEYCODE_SETTINGS: return "Info";
-            case RemoteKeyCode.KEYCODE_TV_INPUT: return "InputHDMI1";
+            case RemoteKeyCode.KEYCODE_TV_INPUT:
+            case RemoteKeyCode.KEYCODE_TV_INPUT_HDMI_1: return "InputHDMI1";
+            case RemoteKeyCode.KEYCODE_TV_INPUT_HDMI_2: return "InputHDMI2";
+            case RemoteKeyCode.KEYCODE_TV_INPUT_HDMI_3: return "InputHDMI3";
+            case RemoteKeyCode.KEYCODE_TV_INPUT_HDMI_4: return "InputHDMI4";
             case RemoteKeyCode.KEYCODE_DEL: return "Backspace";
             case RemoteKeyCode.KEYCODE_ENTER: return "Enter";
             default: return null;

@@ -176,6 +176,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     // Live Media & Timer State
     private NowPlayingPoller.MediaInfo currentMedia;
     private String lastActiveAppPkg = "";
+    private String lastAutoSwitchPkg = "";
     private boolean optimisticPlaying = false;
     private boolean hasOptimisticPlay = false;
     private int emptyMediaPollCount = 0;
@@ -355,6 +356,35 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
                 launchApp(url);
                 toast("Opening shared link on TV");
             }, 1200);
+        }
+        String sc = intent.getStringExtra("shortcut_action");
+        if (sc != null && !sc.isEmpty()) {
+            intent.removeExtra("shortcut_action");
+            mainHandler.postDelayed(() -> {
+                switch (sc) {
+                    case "mute":
+                        sendVolumeKey(RemoteKeyCode.KEYCODE_VOLUME_MUTE);
+                        toast("Toggled TV Mute");
+                        break;
+                    case "sleep_timer":
+                        switchTab(TAB_TOOLS);
+                        toolsHelper.showSleepTimerDialog();
+                        break;
+                    case "movie_night":
+                        launchApp(AppPrefs.LINK_NETFLIX);
+                        applyAbsoluteVolume(25);
+                        toast("Movie Night activated");
+                        break;
+                    case "voice":
+                        switchTab(TAB_REMOTE);
+                        if (TvProfile.TYPE_ANDROID_TV.equals(prefs.getActiveTvType())) {
+                            sendKey(RemoteKeyCode.KEYCODE_SEARCH, RemoteKeyCode.DIR_SHORT);
+                        } else {
+                            sendKey(RemoteKeyCode.KEYCODE_SEARCH, RemoteKeyCode.DIR_SHORT);
+                        }
+                        break;
+                }
+            }, 700);
         }
     }
 
@@ -1416,6 +1446,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
                     }
                 }), null, true);
         addGroupRow(g0, R.drawable.ic_timer, 0xFF64D2FF, "Sleep Timer", "Turn off TV automatically", toolsHelper::showSleepTimerDialog, tv -> toolsSleepSub = tv, true);
+        addGroupRow(g0, R.drawable.ic_tv_input, 0xFF64D2FF, "HDMI & TV Inputs", "Jump straight to HDMI 1–4", this::handleInputsPressed, null, true);
         addGroupRow(g0, R.drawable.ic_brightness, 0xFFFFD60A, "Picture & Room Light", "TV picture menu & light check", toolsHelper::showBrightnessDialog, null, true);
         addGroupRow(g0, R.drawable.ic_mirror, 0xFF0A84FF, "Mirror Phone Screen", "Show phone screen on TV", toolsHelper::showMirrorDialog, null, true);
         addGroupRow(g0, R.drawable.ic_screenshot, 0xFF64D2FF, "Screenshot", "Save TV photo to phone gallery", toolsHelper::takeScreenshot, null, true);
@@ -1643,6 +1674,8 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         LinearLayout fCard = makeGroupCard();
         fCard.setPadding(dp(14), dp(6), dp(14), dp(10));
         Switch swAutoKb = addSettingSwitch(fCard, "Auto-open keyboard for TV search", prefs.isAutoKeyboardEnabled());
+        Switch swAutoPad = addSettingSwitch(fCard, "Auto-switch pad by TV app (D-pad/Mouse)", prefs.isAutoSwitchPadEnabled());
+        swAutoPad.setOnCheckedChangeListener((b, on) -> prefs.setAutoSwitchPadEnabled(on));
         Switch swPhoneVol = addSettingSwitch(fCard, "Phone volume keys control TV", prefs.isPhoneVolControlsTv());
         Switch swCallPause = addSettingSwitch(fCard, "Auto-pause TV on incoming call", prefs.isPauseOnCallEnabled());
         swCallPause.setOnCheckedChangeListener((b, on) -> {
@@ -2265,20 +2298,31 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     }
 
     private void handleInputsPressed() {
-        if (prefs.isSonyIpControlEnabled() && TvProfile.TYPE_ANDROID_TV.equals(prefs.getActiveTvType())) {
-            String[] items = {"HDMI 1", "HDMI 2", "HDMI 3", "HDMI 4", "TV Input Menu"};
-            new AlertDialog.Builder(this, R.style.GlassDialog)
-                    .setTitle("Switch Input")
-                    .setItems(items, (d, which) -> {
-                        if (which < 4) {
-                            SonyIpControlClient.switchHdmi(prefs.getActiveHost(), prefs.getSonyIpPort(),
-                                    prefs.getSonyIpPsk(), which + 1,
-                                    (ok, msg) -> mainHandler.post(() -> toast(ok ? msg : "HDMI failed: " + msg)));
-                        } else sendKey(RemoteKeyCode.KEYCODE_TV_INPUT, RemoteKeyCode.DIR_SHORT);
-                    }).show();
-        } else {
+        String type = prefs.getActiveTvType();
+        if (TvProfile.TYPE_SAMSUNG.equals(type) || TvProfile.TYPE_FIRE_TV.equals(type)) {
             sendKey(RemoteKeyCode.KEYCODE_TV_INPUT, RemoteKeyCode.DIR_SHORT);
+            return;
         }
+        String[] items = {"TV Input Menu", "HDMI 1", "HDMI 2", "HDMI 3", "HDMI 4"};
+        int[] codes = {
+                RemoteKeyCode.KEYCODE_TV_INPUT,
+                RemoteKeyCode.KEYCODE_TV_INPUT_HDMI_1,
+                RemoteKeyCode.KEYCODE_TV_INPUT_HDMI_2,
+                RemoteKeyCode.KEYCODE_TV_INPUT_HDMI_3,
+                RemoteKeyCode.KEYCODE_TV_INPUT_HDMI_4
+        };
+        new AlertDialog.Builder(this, R.style.GlassDialog)
+                .setTitle("Switch Input")
+                .setItems(items, (d, which) -> {
+                    if (which >= 1 && prefs.isSonyIpControlEnabled() && TvProfile.TYPE_ANDROID_TV.equals(type)) {
+                        SonyIpControlClient.switchHdmi(prefs.getActiveHost(), prefs.getSonyIpPort(),
+                                prefs.getSonyIpPsk(), which,
+                                (ok, msg) -> mainHandler.post(() -> toast(ok ? msg : "HDMI failed: " + msg)));
+                    } else {
+                        sendKey(codes[which], RemoteKeyCode.DIR_SHORT);
+                        toast("Switching to " + items[which]);
+                    }
+                }).show();
     }
 
     private void connectNow() {
@@ -2461,10 +2505,35 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         mainHandler.post(() -> renderVolume(level, max, muted));
     }
 
+    private void maybeAutoSwitchPad(String appPkg) {
+        if (!prefs.isAutoSwitchPadEnabled() || prefs.isEasyModeEnabled() || currentTab != TAB_REMOTE) return;
+        if (appPkg == null || appPkg.isEmpty() || appPkg.equals(lastAutoSwitchPkg)) return;
+        lastAutoSwitchPkg = appPkg;
+        String low = appPkg.toLowerCase(Locale.US);
+        boolean supportsMouse = !TvProfile.TYPE_ROKU.equals(prefs.getActiveTvType());
+        if (supportsMouse && (low.contains("browser") || low.contains("chrome") || low.contains("puffin")
+                || low.contains("tvbro") || low.contains("phlox") || low.contains("downloader")
+                || low.contains("xplore") || low.contains("explorer") || low.contains("commander"))) {
+            if (navMode != MODE_MOUSE) {
+                applyNavMode(MODE_MOUSE, false);
+                toast("Auto-switched to Mouse");
+            }
+        } else if (low.contains("youtube") || low.contains("netflix") || low.contains("amazonvideo")
+                || low.contains("hotstar") || low.contains("sonyliv") || low.contains("crunchyroll")
+                || low.contains("graymatrix") || low.contains("spotify") || low.contains("launcher")
+                || low.contains("dreamx")) {
+            if (navMode == MODE_MOUSE) {
+                applyNavMode(MODE_DPAD, false);
+                toast("Auto-switched to D-pad");
+            }
+        }
+    }
+
     @Override
     public void onCurrentAppChanged(String appPackage) {
         lastActiveAppPkg = appPackage == null ? "" : appPackage;
         mainHandler.post(() -> {
+            maybeAutoSwitchPad(lastActiveAppPkg);
             if (currentMedia == null || !currentMedia.hasContent()) {
                 renderNowPlaying(null);
             }

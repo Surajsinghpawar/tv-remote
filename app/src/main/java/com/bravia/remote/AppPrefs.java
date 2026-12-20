@@ -43,6 +43,7 @@ public final class AppPrefs {
     private static final String KEY_SHOW_SYSTEM_APPS = "show_system_apps";
     private static final String KEY_EASY_MODE = "easy_mode";
     private static final String KEY_SHOW_ADVANCED_TOOLS = "show_advanced_tools";
+    private static final String KEY_AUTO_SWITCH_PAD = "auto_switch_pad";
 
     // App dock customizable deep links
     public static final String LINK_YOUTUBE = "https://www.youtube.com";
@@ -418,6 +419,9 @@ public final class AppPrefs {
     public boolean isShowAdvancedTools() { return prefs.getBoolean(KEY_SHOW_ADVANCED_TOOLS, false); }
     public void setShowAdvancedTools(boolean v) { prefs.edit().putBoolean(KEY_SHOW_ADVANCED_TOOLS, v).apply(); }
 
+    public boolean isAutoSwitchPadEnabled() { return prefs.getBoolean(KEY_AUTO_SWITCH_PAD, false); }
+    public void setAutoSwitchPadEnabled(boolean v) { prefs.edit().putBoolean(KEY_AUTO_SWITCH_PAD, v).apply(); }
+
     public void syncLegacyFields(TvProfile p) {
         prefs.edit()
                 .putString(KEY_HOST, p.host)
@@ -433,6 +437,7 @@ public final class AppPrefs {
         root.put("version", 1);
         root.put("activeTvId", getActiveTvId());
         root.put("easyMode", isEasyModeEnabled());
+        root.put("autoSwitchPad", isAutoSwitchPadEnabled());
         root.put("autoKeyboard", isAutoKeyboardEnabled());
         root.put("phoneVolControlsTv", isPhoneVolControlsTv());
         root.put("haptics", isHapticsEnabled());
@@ -471,6 +476,7 @@ public final class AppPrefs {
             }
         }
         if (root.has("easyMode")) setEasyModeEnabled(root.getBoolean("easyMode"));
+        if (root.has("autoSwitchPad")) setAutoSwitchPadEnabled(root.getBoolean("autoSwitchPad"));
         if (root.has("autoKeyboard")) setAutoKeyboardEnabled(root.getBoolean("autoKeyboard"));
         if (root.has("phoneVolControlsTv")) setPhoneVolControlsTv(root.getBoolean("phoneVolControlsTv"));
         if (root.has("haptics")) setHapticsEnabled(root.getBoolean("haptics"));
