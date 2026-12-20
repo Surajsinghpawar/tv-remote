@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Universal TV Remote</string>
+    <string name="tile_label">TV Remote</string>
+    <string name="widget_label">Universal TV Remote</string>
+    <string name="widget_description">Compact pitch-black universal TV remote</string>
+</resources>

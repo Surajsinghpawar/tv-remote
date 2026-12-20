@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Minimalist Apple TV-inspired obsidian remote icon -->
+    <path
+        android:fillColor="#FF1C1C21"
+        android:strokeColor="#66FFFFFF"
+        android:strokeWidth="2.2"
+        android:pathData="M42,24h24a8,8 0,0 1,8 8v44a8,8 0,0 1,-8 8H42a8,8 0,0 1,-8 -8V32a8,8 0,0 1,8 -8z" />
+    <!-- Circular touch ring -->
+    <path
+        android:fillColor="#FF2D2D35"
+        android:strokeColor="#88FFFFFF"
+        android:strokeWidth="1.8"
+        android:pathData="M54,48m-12,0a12,12 0,1 0,24 0a12,12 0,1 0,-24 0" />
+    <!-- Inner center dot -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,48m-4,0a4,4 0,1 0,8 0a4,4 0,1 0,-8 0" />
+    <!-- Lower frosted pill dots -->
+    <path
+        android:fillColor="#B3FFFFFF"
+        android:pathData="M46,68m-3,0a3,3 0,1 0,6 0a3,3 0,1 0,-6 0" />
+    <path
+        android:fillColor="#B3FFFFFF"
+        android:pathData="M62,68m-3,0a3,3 0,1 0,6 0a3,3 0,1 0,-6 0" />
+    <path
+        android:fillColor="#FFFF453A"
+        android:pathData="M54,32m-2,0a2,2 0,1 0,4 0a2,2 0,1 0,-4 0" />
+</vector>
