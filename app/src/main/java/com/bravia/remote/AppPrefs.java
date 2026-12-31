@@ -44,6 +44,9 @@ public final class AppPrefs {
     private static final String KEY_EASY_MODE = "easy_mode";
     private static final String KEY_SHOW_ADVANCED_TOOLS = "show_advanced_tools";
     private static final String KEY_AUTO_SWITCH_PAD = "auto_switch_pad";
+    private static final String KEY_AUTO_SWITCH_INPUT = "auto_switch_input_firetv";
+    private static final String KEY_CUSTOM_SAMSUNG_APPS = "custom_samsung_apps";
+    private static final String KEY_VOL_LINK_PROMPTED_PREFIX = "vol_link_prompted_";
 
     // App dock customizable deep links
     public static final String LINK_YOUTUBE = "https://www.youtube.com";
@@ -51,9 +54,9 @@ public final class AppPrefs {
     public static final String LINK_PRIME = "https://app.primevideo.com";
     public static final String LINK_HOTSTAR = "market://launch?id=in.startv.hotstar.dplus.tv";
 
-    public static final String DEFAULT_HOST = "192.168.1.3";
-    public static final String DEFAULT_TV_NAME = "Sony BRAVIA VU31";
-    public static final String DEFAULT_MAC = "BC:C7:46:FC:98:A7";
+    public static final String DEFAULT_HOST = "";
+    public static final String DEFAULT_TV_NAME = "No TV Added";
+    public static final String DEFAULT_MAC = "";
 
     private final SharedPreferences prefs;
 
@@ -215,20 +218,23 @@ public final class AppPrefs {
         String raw = prefs.getString(KEY_SAVED_TVS, "");
         List<TvProfile> list = TvProfile.fromJsonArrayString(raw);
         if (list.isEmpty()) {
-            // Migrate existing Sony BRAVIA VU31 seamlessly without losing pairing!
-            TvProfile migrated = new TvProfile(
-                    "default_bravia",
-                    getTvName(),
-                    TvProfile.TYPE_ANDROID_TV,
-                    getHost(),
-                    getTailscaleHost(),
-                    getMac(),
-                    "",
-                    isPaired()
-            );
-            list.add(migrated);
-            saveTvs(list);
-            setActiveTvId(migrated.id);
+            // Only migrate if the user actually had a legacy TV configured on an older app version.
+            String legacyHost = getHost();
+            if (!legacyHost.isEmpty() || isPaired()) {
+                TvProfile migrated = new TvProfile(
+                        "legacy_tv",
+                        getTvName(),
+                        TvProfile.TYPE_ANDROID_TV,
+                        legacyHost,
+                        getTailscaleHost(),
+                        getMac(),
+                        "",
+                        isPaired()
+                );
+                list.add(migrated);
+                saveTvs(list);
+                setActiveTvId(migrated.id);
+            }
         }
         return list;
     }
@@ -238,7 +244,7 @@ public final class AppPrefs {
     }
 
     public String getActiveTvId() {
-        return prefs.getString(KEY_ACTIVE_TV_ID, "default_bravia");
+        return prefs.getString(KEY_ACTIVE_TV_ID, "");
     }
 
     public void setActiveTvId(String id) {
@@ -247,6 +253,9 @@ public final class AppPrefs {
 
     public TvProfile getActiveTv() {
         List<TvProfile> list = getSavedTvs();
+        if (list.isEmpty()) {
+            return new TvProfile("", "No TV Added", TvProfile.TYPE_ANDROID_TV, "", "", "", "", false);
+        }
         String activeId = getActiveTvId();
         for (TvProfile p : list) {
             if (p.id.equals(activeId)) return p;
@@ -271,6 +280,7 @@ public final class AppPrefs {
                 if (!profile.tailscaleHost.isEmpty()) cur.tailscaleHost = profile.tailscaleHost;
                 if (!profile.mac.isEmpty()) cur.mac = profile.mac;
                 if (!profile.samsungToken.isEmpty()) cur.samsungToken = profile.samsungToken;
+                if (!profile.lgClientKey.isEmpty()) cur.lgClientKey = profile.lgClientKey;
                 if (profile.linkedVolumeTvId != null && !profile.linkedVolumeTvId.isEmpty()) {
                     cur.linkedVolumeTvId = profile.linkedVolumeTvId;
                 }
@@ -307,6 +317,17 @@ public final class AppPrefs {
         for (TvProfile p : list) {
             if (p.id.equals(tvId)) {
                 p.samsungToken = token;
+                saveTvs(list);
+                return;
+            }
+        }
+    }
+
+    public void updateLgClientKey(String tvId, String clientKey) {
+        List<TvProfile> list = getSavedTvs();
+        for (TvProfile p : list) {
+            if (p.id.equals(tvId)) {
+                p.lgClientKey = clientKey;
                 saveTvs(list);
                 return;
             }
@@ -429,6 +450,43 @@ public final class AppPrefs {
 
     public boolean isAutoSwitchPadEnabled() { return prefs.getBoolean(KEY_AUTO_SWITCH_PAD, false); }
     public void setAutoSwitchPadEnabled(boolean v) { prefs.edit().putBoolean(KEY_AUTO_SWITCH_PAD, v).apply(); }
+
+    public boolean isAutoSwitchInputEnabled() { return prefs.getBoolean(KEY_AUTO_SWITCH_INPUT, false); }
+    public void setAutoSwitchInputEnabled(boolean v) { prefs.edit().putBoolean(KEY_AUTO_SWITCH_INPUT, v).apply(); }
+
+    public boolean isVolumeLinkPrompted(String tvId) { return prefs.getBoolean(KEY_VOL_LINK_PROMPTED_PREFIX + tvId, false); }
+    public void setVolumeLinkPrompted(String tvId) { prefs.edit().putBoolean(KEY_VOL_LINK_PROMPTED_PREFIX + tvId, true).apply(); }
+
+    /** Custom user-added Samsung Tizen apps stored as "appId=Name;appId2=Name2". */
+    public java.util.List<String[]> getCustomSamsungApps() {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        String raw = prefs.getString(KEY_CUSTOM_SAMSUNG_APPS, "");
+        if (raw == null || raw.trim().isEmpty()) return out;
+        for (String item : raw.split(";")) {
+            String[] parts = item.split("=", 2);
+            if (parts.length == 2 && !parts[0].trim().isEmpty()) {
+                out.add(new String[]{parts[0].trim(), parts[1].trim().isEmpty() ? parts[0].trim() : parts[1].trim()});
+            }
+        }
+        return out;
+    }
+
+    public void addCustomSamsungApp(String appId, String name) {
+        String id = appId == null ? "" : appId.trim().replace(";", "").replace("=", "");
+        String nm = (name == null || name.trim().isEmpty()) ? id : name.trim().replace(";", "").replace("=", "");
+        if (id.isEmpty()) return;
+        java.util.List<String[]> cur = getCustomSamsungApps();
+        for (String[] e : cur) {
+            if (e[0].equals(id)) return;
+        }
+        cur.add(new String[]{id, nm});
+        StringBuilder sb = new StringBuilder();
+        for (String[] e : cur) {
+            if (sb.length() > 0) sb.append(';');
+            sb.append(e[0]).append('=').append(e[1]);
+        }
+        prefs.edit().putString(KEY_CUSTOM_SAMSUNG_APPS, sb.toString()).apply();
+    }
 
     public void syncLegacyFields(TvProfile p) {
         prefs.edit()

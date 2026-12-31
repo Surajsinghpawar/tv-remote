@@ -46,6 +46,8 @@ public final class RemoteKeyCode {
     public static final int KEYCODE_MEDIA_FAST_FORWARD = 90;
 
     // TV inputs & settings
+    public static final int KEYCODE_TV = 170;
+    public static final int KEYCODE_GUIDE = 172;
     public static final int KEYCODE_SETTINGS = 176;
     public static final int KEYCODE_TV_INPUT = 178;
     public static final int KEYCODE_TV_INPUT_HDMI_1 = 243;

@@ -13,12 +13,14 @@ import java.util.UUID;
  *   fire_tv    — Amazon Fire TV (pure ADB port 5555, no 6467 pairing!)
  *   roku       — Roku TV / Stick (ECP HTTP port 8060, zero auth)
  *   samsung    — Samsung Tizen TV (WebSocket ports 8001/8002 with saved token)
+ *   lg         — LG webOS TV (SSAP WebSocket ports 3000/3001 with saved client-key)
  */
 public final class TvProfile {
     public static final String TYPE_ANDROID_TV = "android_tv";
     public static final String TYPE_FIRE_TV = "fire_tv";
     public static final String TYPE_ROKU = "roku";
     public static final String TYPE_SAMSUNG = "samsung";
+    public static final String TYPE_LG = "lg";
 
     public final String id;
     public String name;
@@ -27,6 +29,7 @@ public final class TvProfile {
     public String tailscaleHost;
     public String mac;
     public String samsungToken;
+    public String lgClientKey;
     public boolean paired;
     public String linkedVolumeTvId;
     public int lastVolPct;
@@ -41,6 +44,12 @@ public final class TvProfile {
     public TvProfile(String id, String name, String type, String host,
                      String tailscaleHost, String mac, String samsungToken, boolean paired,
                      String linkedVolumeTvId, int lastVolPct, boolean lastVolMuted, String pinnedAppsCsv) {
+        this(id, name, type, host, tailscaleHost, mac, samsungToken, "", paired, linkedVolumeTvId, lastVolPct, lastVolMuted, pinnedAppsCsv);
+    }
+
+    public TvProfile(String id, String name, String type, String host,
+                     String tailscaleHost, String mac, String samsungToken, String lgClientKey, boolean paired,
+                     String linkedVolumeTvId, int lastVolPct, boolean lastVolMuted, String pinnedAppsCsv) {
         this.id = (id == null || id.isEmpty()) ? UUID.randomUUID().toString() : id;
         this.name = (name == null || name.isEmpty()) ? defaultNameForType(type) : name;
         this.type = (type == null || type.isEmpty()) ? TYPE_ANDROID_TV : type;
@@ -48,6 +57,7 @@ public final class TvProfile {
         this.tailscaleHost = tailscaleHost == null ? "" : tailscaleHost.trim();
         this.mac = mac == null ? "" : mac.trim();
         this.samsungToken = samsungToken == null ? "" : samsungToken.trim();
+        this.lgClientKey = lgClientKey == null ? "" : lgClientKey.trim();
         this.paired = paired;
         this.linkedVolumeTvId = linkedVolumeTvId == null ? "" : linkedVolumeTvId.trim();
         this.lastVolPct = lastVolPct;
@@ -60,6 +70,7 @@ public final class TvProfile {
             case TYPE_FIRE_TV: return "Fire TV";
             case TYPE_ROKU: return "Roku";
             case TYPE_SAMSUNG: return "Samsung";
+            case TYPE_LG: return "LG webOS";
             default: return "Google TV";
         }
     }
@@ -90,6 +101,7 @@ public final class TvProfile {
             case TYPE_FIRE_TV: return "Fire TV";
             case TYPE_ROKU: return "Roku TV";
             case TYPE_SAMSUNG: return "Samsung TV";
+            case TYPE_LG: return "LG webOS TV";
             default: return "Google TV";
         }
     }
@@ -104,6 +116,7 @@ public final class TvProfile {
             o.put("ts", tailscaleHost);
             o.put("mac", mac);
             o.put("tok", samsungToken);
+            o.put("lgKey", lgClientKey);
             o.put("paired", paired);
             o.put("volTv", linkedVolumeTvId);
             o.put("vol", lastVolPct);
@@ -122,6 +135,7 @@ public final class TvProfile {
                 o.optString("ts"),
                 o.optString("mac"),
                 o.optString("tok"),
+                o.optString("lgKey", ""),
                 o.optBoolean("paired", false),
                 o.optString("volTv", ""),
                 o.optInt("vol", -1),

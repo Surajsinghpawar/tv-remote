@@ -824,6 +824,82 @@ public final class TvToolsHelper {
                 .show();
     }
 
+    public void boostRam() {
+        toast("Boosting TV RAM & clearing caches…");
+        withAdb(adb -> {
+            String beforeRaw = adb.shell("grep -E 'MemTotal|MemAvailable|MemFree' /proc/meminfo", 3000);
+            long availBefore = parseMemKb(beforeRaw, "MemAvailable");
+            long totalKb = parseMemKb(beforeRaw, "MemTotal");
+            long freeBefore = parseMemKb(beforeRaw, "MemFree");
+
+            String top = adb.shell("dumpsys window | grep -E 'mCurrentFocus' | head -n 1", 3000);
+            String curPkg = "";
+            Matcher m = Pattern.compile("([a-zA-Z0-9._]+)/").matcher(top);
+            if (m.find()) curPkg = m.group(1);
+
+            String[] candidates = {
+                    "com.netflix.ninja", "com.amazon.firetv.youtube", "com.google.android.youtube.tv",
+                    "com.amazon.firebat", "in.startv.hotstar", "in.startv.hotstar.dplus.tv",
+                    "com.onemainstream.sonyliv.android", "com.sonyliv", "com.zee5.amazon",
+                    "com.graymatrix.did", "com.discoveryplus.tv.fire", "org.smarttube.stable",
+                    "com.gxnet.castle.indiatv", "com.jio.media.stb.ondemand", "com.spotify.tv.android"
+            };
+            StringBuilder stopCmd = new StringBuilder();
+            int stopped = 0;
+            for (String pkg : candidates) {
+                if (!pkg.equals(curPkg)) {
+                    stopCmd.append("am force-stop ").append(pkg).append(" 2>/dev/null; ");
+                    stopped++;
+                }
+            }
+            stopCmd.append("pm trim-caches 9999999999 2>/dev/null || true");
+            adb.shell(stopCmd.toString(), 9000);
+            Thread.sleep(350);
+
+            String afterRaw = adb.shell("grep -E 'MemAvailable|MemFree' /proc/meminfo", 3000);
+            long availAfter = parseMemKb(afterRaw, "MemAvailable");
+            long freeAfter = parseMemKb(afterRaw, "MemFree");
+
+            long gainMb = Math.max(0L, (availAfter - availBefore) / 1024L);
+            String report = "Stopped " + stopped + " background streaming apps & trimmed caches.\n\n"
+                    + "Total RAM: " + (totalKb / 1024L) + " MB\n"
+                    + "Available: " + (availBefore / 1024L) + " MB  →  " + (availAfter / 1024L) + " MB\n"
+                    + "Free: " + (freeBefore / 1024L) + " MB  →  " + (freeAfter / 1024L) + " MB\n"
+                    + "Recovered: +" + gainMb + " MB\n"
+                    + (curPkg.isEmpty() ? "" : "\nKept running: " + TvAppLabels.appName(curPkg));
+            mainHandler.post(() -> showTextDialog("TV RAM Boost", report));
+        });
+    }
+
+    private static long parseMemKb(String raw, String key) {
+        Matcher m = Pattern.compile(key + ":\\s*(\\d+)").matcher(raw == null ? "" : raw);
+        if (m.find()) {
+            try { return Long.parseLong(m.group(1)); } catch (Exception ignored) {}
+        }
+        return 0L;
+    }
+
+    public void showSamsungInfoDialog(com.bravia.remote.tv.SamsungClient.DeviceInfo info) {
+        if (info == null) {
+            toast("Connect to Samsung TV first to read info");
+            return;
+        }
+        String report = "Name: " + info.friendlyName + "\n"
+                + "Model: " + info.modelName + "\n"
+                + "OS: " + info.os + "\n"
+                + "Resolution: " + info.resolution + "\n"
+                + "IP: " + prefs.getActiveHost() + "\n"
+                + "Wi-Fi MAC: " + info.wifiMac + "\n\n"
+                + "Capabilities:\n"
+                + "  • Voice Control: " + (info.voiceSupport ? "Yes" : "No") + "\n"
+                + "  • GamePad Support: " + (info.gamePadSupport ? "Yes" : "No") + "\n"
+                + "  • Keyboard Sync (IME): " + (info.imeSynced ? "Yes" : "No") + "\n"
+                + "  • Mouse Wheel: " + (info.mouseWheel ? "Yes" : "No") + "\n"
+                + "  • DLNA Volume / Cast (:9197): Supported\n"
+                + "  • App REST API (:8001): Supported";
+        showTextDialog("Samsung TV Info", report);
+    }
+
     public void showTvInfoDialog() {
         toast("Reading TV diagnostics…");
         withAdb(adb -> {
