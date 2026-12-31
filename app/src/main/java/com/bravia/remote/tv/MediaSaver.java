@@ -62,26 +62,33 @@ public final class MediaSaver {
     }
 
     public static Uri saveDownload(Context context, String displayName, String mimeType, WriteAction action) throws Exception {
-        ContentValues values = new ContentValues();
-        values.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
-        values.put(MediaStore.Downloads.MIME_TYPE, mimeType == null ? "application/octet-stream" : mimeType);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
+            values.put(MediaStore.Downloads.MIME_TYPE, mimeType == null ? "application/octet-stream" : mimeType);
             values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Universal TV Remote");
             values.put(MediaStore.Downloads.IS_PENDING, 1);
-        }
-        ContentResolver cr = context.getContentResolver();
-        Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-        if (uri == null) throw new Exception("Unable to create file in Downloads");
-        try (OutputStream out = cr.openOutputStream(uri)) {
-            if (out == null) throw new Exception("Unable to open Downloads stream");
-            action.writeTo(out);
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentResolver cr = context.getContentResolver();
+            Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) throw new Exception("Unable to create file in Downloads");
+            try (OutputStream out = cr.openOutputStream(uri)) {
+                if (out == null) throw new Exception("Unable to open Downloads stream");
+                action.writeTo(out);
+            }
             values.clear();
             values.put(MediaStore.Downloads.IS_PENDING, 0);
             cr.update(uri, values, null, null);
+            return uri;
         }
-        return uri;
+        java.io.File dir = new java.io.File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Universal TV Remote");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new Exception("Unable to create Downloads folder");
+        }
+        java.io.File outFile = new java.io.File(dir, displayName);
+        try (OutputStream out = new java.io.FileOutputStream(outFile)) {
+            action.writeTo(out);
+        }
+        return Uri.fromFile(outFile);
     }
 
     public interface WriteAction {

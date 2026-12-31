@@ -34,6 +34,7 @@ public final class RemoteQuickTileService extends TileService {
         tile.updateTile();
     }
 
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
     @SuppressWarnings("deprecation")
     @Override
     public void onClick() {

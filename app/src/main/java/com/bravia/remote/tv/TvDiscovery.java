@@ -49,6 +49,7 @@ public final class TvDiscovery {
                 case TvProfile.TYPE_FIRE_TV: return "Fire TV";
                 case TvProfile.TYPE_ROKU: return "Roku";
                 case TvProfile.TYPE_SAMSUNG: return "Samsung";
+                case TvProfile.TYPE_LG: return "LG webOS";
                 default: return "Google TV";
             }
         }
@@ -111,13 +112,15 @@ public final class TvDiscovery {
                 final String ip = prefix + i;
                 scanExec.execute(() -> {
                     if (!scanning.get()) return;
-                    if (isPortOpen(ip, 6467, 220)) {
+                    if (isPortOpen(ip, 6467, 750)) {
                         emit(new FoundTv("Google TV", ip, 6467, TvProfile.TYPE_ANDROID_TV), listener);
-                    } else if (isPortOpen(ip, 8060, 220)) {
+                    } else if (isPortOpen(ip, 8060, 750)) {
                         emit(new FoundTv("Roku TV", ip, 8060, TvProfile.TYPE_ROKU), listener);
-                    } else if (isPortOpen(ip, 8002, 220) || isPortOpen(ip, 8001, 220)) {
+                    } else if (isPortOpen(ip, 8002, 750) || isPortOpen(ip, 8001, 750)) {
                         emit(new FoundTv("Samsung TV", ip, 8002, TvProfile.TYPE_SAMSUNG), listener);
-                    } else if (isPortOpen(ip, 5555, 220)) {
+                    } else if (isPortOpen(ip, 3001, 750) || isPortOpen(ip, 3000, 750)) {
+                        emit(new FoundTv("LG webOS TV", ip, 3001, TvProfile.TYPE_LG), listener);
+                    } else if (isPortOpen(ip, 5555, 750)) {
                         emit(new FoundTv("Fire TV / ADB Device", ip, 5555, TvProfile.TYPE_FIRE_TV), listener);
                     }
                 });

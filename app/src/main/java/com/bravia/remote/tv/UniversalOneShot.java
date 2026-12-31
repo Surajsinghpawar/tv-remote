@@ -32,6 +32,9 @@ public final class UniversalOneShot {
             case TvProfile.TYPE_SAMSUNG:
                 return sendSamsungKey(host, tv.samsungToken, keyCode);
 
+            case TvProfile.TYPE_LG:
+                return sendLgKey(host, tv.lgClientKey, keyCode);
+
             default:
                 return TvRemoteClient.sendOneShotKey(context.getApplicationContext(), host, keyCode);
         }
@@ -83,6 +86,26 @@ public final class UniversalOneShot {
             try { Thread.sleep(250); } catch (Exception ignored) {}
         }
         s.shutdown();
+        return ok[0];
+    }
+
+    private static boolean sendLgKey(String host, String clientKey, int keyCode) {
+        CountDownLatch latch = new CountDownLatch(1);
+        final boolean[] ok = {false};
+        LgWebOsClient lg = new LgWebOsClient(new LgWebOsClient.Listener() {
+            @Override public void onState(TvRemoteClient.State state, String detail) {
+                if (state == TvRemoteClient.State.CONNECTED) ok[0] = true;
+                if (state != TvRemoteClient.State.CONNECTING) latch.countDown();
+            }
+            @Override public void onClientKeyReceived(String k) {}
+        });
+        lg.connect(host, clientKey);
+        try { latch.await(4000, TimeUnit.MILLISECONDS); } catch (Exception ignored) {}
+        if (ok[0]) {
+            lg.sendKey(keyCode);
+            try { Thread.sleep(250); } catch (Exception ignored) {}
+        }
+        lg.shutdown();
         return ok[0];
     }
 }

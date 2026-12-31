@@ -18,6 +18,7 @@ import android.hardware.SensorManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.speech.RecognizerIntent;
 import android.telephony.PhoneStateListener;
 import android.telephony.TelephonyManager;
 import android.text.Editable;
@@ -48,6 +49,7 @@ import com.bravia.remote.adb.AdbManager;
 import com.bravia.remote.proto.RemoteKeyCode;
 import com.bravia.remote.tv.ClientIdentity;
 import com.bravia.remote.tv.FireTvClient;
+import com.bravia.remote.tv.LgWebOsClient;
 import com.bravia.remote.tv.MediaSaver;
 import com.bravia.remote.tv.MouseController;
 import com.bravia.remote.tv.NowPlayingPoller;
@@ -55,6 +57,7 @@ import com.bravia.remote.tv.PairingClient;
 import com.bravia.remote.tv.RemoteSessionHolder;
 import com.bravia.remote.tv.RokuClient;
 import com.bravia.remote.tv.SamsungClient;
+import com.bravia.remote.tv.SamsungDlnaClient;
 import com.bravia.remote.tv.SleepTimerReceiver;
 import com.bravia.remote.tv.SonyIpControlClient;
 import com.bravia.remote.tv.TvAppLabels;
@@ -87,6 +90,8 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     private static final int REQ_MIC = 4102;
     private static final int REQ_PHONE_STATE = 4103;
     private static final int REQ_IMPORT_BACKUP = 4104;
+    private static final int REQ_PICK_CAST_MEDIA = 4105;
+    private static final int REQ_SPEECH_TO_TEXT = 4106;
 
     private static final int TAB_REMOTE = 0;
     private static final int TAB_APPS = 1;
@@ -104,6 +109,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     private FireTvClient fireTvClient;
     private RokuClient rokuClient;
     private SamsungClient samsungClient;
+    private LgWebOsClient lgClient;
     private TvDiscovery discovery;
     private PairingClient activePairing;
     private TvToolsHelper toolsHelper;
@@ -131,7 +137,11 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     // Tab 1: Remote
     private View remoteHeader, modeSwitcherRow, coreNavRow, utilityRow, easyVolumeRow, keyboardBar, nowPlayingCard, bottomNav;
     private ImageButton btnFullscreenPad, btnVoiceMic, npPlayPause;
-    private TextView btnLiveToggle, tvNameLabel, tvStatusSub, tvVolumeBadge;
+    private ImageView tvBrandLogo, ivHomeIcon;
+    private View btnStatusPill;
+    private LinearLayout tvQuickBar;
+    private TextView btnLiveToggle, tvNameLabel, tvStatusSub, tvVolumeBadge, tvVoiceLabel, btnAppsAdd;
+    private TvTheme activeTheme = TvTheme.forType(TvProfile.TYPE_ANDROID_TV);
     private View statusDot, pairingBanner, npDot;
     private TextView npTitle, npTimer, npSub;
     private SeekBar seekVolume;
@@ -162,6 +172,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
 
     private final List<AppItem> loadedApps = new ArrayList<>();
     private final Map<String, ImageView> visibleIconViews = new HashMap<>();
+    private final Map<String, String> appComponents = new HashMap<>();
     private String appsQuery = "";
     private boolean showSystemApps = false;
     private boolean appsLoadedForCurrentTv = false;
@@ -195,6 +206,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     private long lastFlipMs = 0;
     private boolean wasFaceDown = false;
     private long lastKeyboardAutoMs = 0;
+    private long lastUserInputMs = 0;
     private boolean autoPromptedPairing = false;
     private boolean navigatingToChild = false;
     private boolean isVisible = false;
@@ -288,8 +300,12 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         @Override
         public void run() {
             String type = prefs.getActiveTvType();
-            if (isVisible && currentTab == TAB_REMOTE) {
+            boolean idle = (System.currentTimeMillis() - lastUserInputMs) > 2500L;
+            if (isVisible && currentTab == TAB_REMOTE && idle) {
                 pollNowPlayingOnce();
+                if (TvProfile.TYPE_SAMSUNG.equals(resolveVolumeTargetTv().type)) {
+                    pollSamsungVolume();
+                }
             }
             if (isVisible) mainHandler.postDelayed(this, TvProfile.TYPE_FIRE_TV.equals(type) ? 6000 : 3500);
         }
@@ -428,6 +444,43 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             @Override public void onTokenReceived(String token) {
                 prefs.updateSamsungToken(prefs.getActiveTvId(), token);
             }
+            @Override public void onModelDetected(String model) {
+                if (TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType())) {
+                    mainHandler.post(() -> {
+                        TvProfile p = prefs.getActiveTv();
+                        p.name = model;
+                        prefs.upsertAndActivateTv(p);
+                        updateHeaderText();
+                        com.bravia.remote.widget.RemoteWidgetProvider.refreshAll(MainActivity.this);
+                    });
+                }
+            }
+            @Override public void onDeviceInfo(SamsungClient.DeviceInfo info) {
+                if (info == null || !TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType())) return;
+                mainHandler.post(() -> {
+                    if (info.wifiMac != null && !info.wifiMac.isEmpty()) {
+                        TvProfile p = prefs.getActiveTv();
+                        if (p.mac == null || p.mac.isEmpty()) {
+                            p.mac = info.wifiMac;
+                            prefs.upsertAndActivateTv(p);
+                        }
+                    }
+                    pollSamsungVolume();
+                });
+            }
+        });
+        lgClient = new LgWebOsClient(new LgWebOsClient.Listener() {
+            @Override public void onState(TvRemoteClient.State state, String detail) {
+                if (TvProfile.TYPE_LG.equals(prefs.getActiveTvType())) onStateChanged(state, detail);
+            }
+            @Override public void onClientKeyReceived(String clientKey) {
+                prefs.updateLgClientKey(prefs.getActiveTvId(), clientKey);
+            }
+            @Override public void onVolumeChanged(int volume, boolean muted) {
+                if (TvProfile.TYPE_LG.equals(prefs.getActiveTvType())) {
+                    mainHandler.post(() -> renderVolume(volume, 100, muted));
+                }
+            }
         });
         discovery = new TvDiscovery(this);
         mouseController = new MouseController(this);
@@ -485,6 +538,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         fireTvClient.shutdown();
         rokuClient.shutdown();
         samsungClient.shutdown();
+        lgClient.shutdown();
     }
 
     @Override
@@ -494,6 +548,32 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             toolsHelper.runApkInstall(data.getData());
         } else if (requestCode == REQ_IMPORT_BACKUP && resultCode == RESULT_OK && data != null && data.getData() != null) {
             importBackupFromUri(data.getData());
+        } else if (requestCode == REQ_PICK_CAST_MEDIA && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            castMediaToSamsung(data.getData());
+        } else if (requestCode == REQ_SPEECH_TO_TEXT && resultCode == RESULT_OK && data != null) {
+            ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (results != null && !results.isEmpty() && results.get(0) != null && !results.get(0).trim().isEmpty()) {
+                String spoken = results.get(0).trim();
+                toast("Searching: \"" + spoken + "\"");
+                String type = prefs.getActiveTvType();
+                if (TvProfile.TYPE_FIRE_TV.equals(type)) {
+                    sendKey(RemoteKeyCode.KEYCODE_SEARCH, RemoteKeyCode.DIR_SHORT);
+                    mainHandler.postDelayed(() -> sendTextActive(spoken), 900);
+                } else if (TvProfile.TYPE_LG.equals(type)) {
+                if (!lgClient.isConnected()) lgClient.connect(prefs.getActiveHost(), prefs.getActiveTv().lgClientKey);
+                else lgClient.ensurePointerSocket();
+                toast("LG Magic Remote Pointer active");
+            } else if (TvProfile.TYPE_SAMSUNG.equals(type)) {
+                    sendTextActive(spoken);
+                    ignoreTextWatcher = true;
+                    etKeyboard.setText(spoken);
+                    etKeyboard.setSelection(spoken.length());
+                    lastLiveSent = spoken;
+                    ignoreTextWatcher = false;
+                } else {
+                    sendTextActive(spoken);
+                }
+            }
         }
     }
 
@@ -575,7 +655,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             boolean active = (i == idx);
             tabPages[i].setVisibility(active ? View.VISIBLE : View.GONE);
             navItems[i].setBackgroundResource(active ? R.drawable.bg_segment_active : 0);
-            int color = active ? Color.WHITE : 0xFF7D7D85;
+            int color = active ? activeTheme.accentColor : 0xFF7D7D85;
             navIcons[i].setImageTintList(ColorStateList.valueOf(color));
             navLabels[i].setTextColor(color);
             navLabels[i].setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
@@ -596,8 +676,8 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         }
         if (idx == TAB_TOOLS) {
             String type = prefs.getActiveTvType();
-            if (TvProfile.TYPE_SAMSUNG.equals(type) || TvProfile.TYPE_ROKU.equals(type)) {
-                updateToolsAdbBadge(prefs.getActiveTv().getTypeLabel() + " (No ADB needed)", 0xFF0A84FF);
+            if (TvProfile.TYPE_SAMSUNG.equals(type) || TvProfile.TYPE_ROKU.equals(type) || TvProfile.TYPE_LG.equals(type)) {
+                updateToolsAdbBadge(prefs.getActiveTv().getTypeLabel() + " (No ADB needed)", activeTheme.accentColor);
             } else if (AdbManager.isConnected()) {
                 updateToolsAdbBadge("ADB Ready · " + prefs.getActiveHost(), 0xFF30D158);
             } else {
@@ -609,7 +689,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
 
     private void connectAdbQuietly() {
         String type = prefs.getActiveTvType();
-        if (TvProfile.TYPE_SAMSUNG.equals(type) || TvProfile.TYPE_ROKU.equals(type)) return;
+        if (TvProfile.TYPE_SAMSUNG.equals(type) || TvProfile.TYPE_ROKU.equals(type) || TvProfile.TYPE_LG.equals(type)) return;
         updateToolsAdbBadge("Connecting ADB…", 0xFFFFD60A);
         AdbManager.ensureConnected(this, new AdbManager.ConnectCallback() {
             @Override public void onAwaitingApproval() {
@@ -636,6 +716,11 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         bottomNav = findViewById(R.id.bottomNav);
         btnFullscreenPad = findViewById(R.id.btnFullscreenPad);
         btnVoiceMic = findViewById(R.id.btnVoiceMic);
+        tvVoiceLabel = findViewById(R.id.tvVoiceLabel);
+        tvBrandLogo = findViewById(R.id.tvBrandLogo);
+        ivHomeIcon = findViewById(R.id.ivHomeIcon);
+        btnStatusPill = findViewById(R.id.btnStatusPill);
+        tvQuickBar = findViewById(R.id.tvQuickBar);
         btnLiveToggle = findViewById(R.id.btnLiveToggle);
         statusDot = findViewById(R.id.statusDot);
         tvNameLabel = findViewById(R.id.tvNameLabel);
@@ -691,10 +776,13 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         findViewById(R.id.btnMouseScrollDown).setOnClickListener(v -> { haptics.tick(v); performMouseScroll(-3); });
         findViewById(R.id.btnMouseCenter).setOnClickListener(v -> {
             haptics.tick(v);
-            samsungCursorX = 960;
-            samsungCursorY = 540;
-            if (TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType())) {
+            String type = prefs.getActiveTvType();
+            if (TvProfile.TYPE_SAMSUNG.equals(type)) {
+                samsungCursorX = samsungClient.getScreenWidth() / 2;
+                samsungCursorY = samsungClient.getScreenHeight() / 2;
                 samsungClient.moveCursor(samsungCursorX, samsungCursorY);
+            } else if (TvProfile.TYPE_FIRE_TV.equals(type) && fireTvClient.centerMouse()) {
+                // Centered via Fire TV's active fast HID/uinput stream
             } else {
                 mouseController.center();
             }
@@ -732,7 +820,8 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         btnVoiceMic.setOnTouchListener((v, ev) -> {
             if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 haptics.heavy(v);
-                if (TvProfile.TYPE_ANDROID_TV.equals(prefs.getActiveTvType()) && remoteClient.isConnected()) {
+                String type = prefs.getActiveTvType();
+                if (TvProfile.TYPE_ANDROID_TV.equals(type) && remoteClient.isConnected()) {
                     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                         requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
                         return true;
@@ -742,7 +831,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
                             () -> mainHandler.post(() -> toast("Listening… release to search")),
                             () -> mainHandler.post(() -> toast("Voice unavailable on TV")));
                 } else {
-                    sendKey(RemoteKeyCode.KEYCODE_SEARCH, RemoteKeyCode.DIR_SHORT);
+                    launchPhoneSpeechSearch();
                 }
                 return true;
             } else if (ev.getActionMasked() == MotionEvent.ACTION_UP || ev.getActionMasked() == MotionEvent.ACTION_CANCEL) {
@@ -967,11 +1056,18 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         titleCol.addView(appsCountLabel);
         hdr.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView btnInstall = makeActionPill("+ APK", 0xFF30D158);
-        btnInstall.setOnClickListener(v -> { haptics.click(v); pickApkFile(); });
+        btnAppsAdd = makeActionPill("+ APK", 0xFF30D158);
+        btnAppsAdd.setOnClickListener(v -> {
+            haptics.click(v);
+            if (TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType())) {
+                showAddSamsungAppDialog();
+            } else {
+                pickApkFile();
+            }
+        });
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
         ilp.setMarginEnd(dp(6));
-        hdr.addView(btnInstall, ilp);
+        hdr.addView(btnAppsAdd, ilp);
 
         TextView btnReload = makeActionPill("↻", Color.WHITE);
         btnReload.setOnClickListener(v -> loadTvApps());
@@ -1053,27 +1149,69 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             }));
             return;
         }
+        if (TvProfile.TYPE_LG.equals(type)) {
+            appsCountLabel.setText("Loading LG webOS apps…");
+            lgClient.queryApps(list -> mainHandler.post(() -> {
+                loadedApps.clear();
+                for (LgWebOsClient.LgApp la : list) {
+                    loadedApps.add(new AppItem(la.id, la.title, "LG webOS App", false, false));
+                }
+                Collections.sort(loadedApps, (a, b) -> a.label.compareToIgnoreCase(b.label));
+                renderAppsGrid();
+            }));
+            return;
+        }
         if (TvProfile.TYPE_SAMSUNG.equals(type)) {
-            loadedApps.clear();
-            appsCountLabel.setText("Samsung TV manages apps on screen");
-            renderAppsGrid();
+            appsCountLabel.setText("Checking installed Samsung apps…");
+            samsungClient.queryInstalledKnownApps(prefs.getCustomSamsungApps(), list -> mainHandler.post(() -> {
+                loadedApps.clear();
+                for (SamsungClient.SamsungApp sa : list) {
+                    loadedApps.add(new AppItem(sa.id, sa.name,
+                            sa.running ? "Samsung · Running" : "Samsung App", false, false));
+                }
+                Collections.sort(loadedApps, (a, b) -> a.label.compareToIgnoreCase(b.label));
+                renderAppsGrid();
+                if (loadedApps.isEmpty()) {
+                    appsCountLabel.setText("No Samsung apps detected — tap + App ID");
+                }
+            }));
             return;
         }
 
         appsCountLabel.setText("Loading TV apps…");
         toolsHelper.withAdb(adb -> {
-            // Query real Leanback TV launcher apps so preinstalled YouTube, Netflix, Prime Video,
-            // Play Store, Live TV, etc. appear in the main Apps grid (NOT buried in System!).
+            // Query full component names (package/activity) for fast `am start -n` launching!
             String leanbackRaw = adb.shell(
                     "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER 2>/dev/null "
-                            + "| grep -E '^[[:space:]]+[a-zA-Z0-9._-]+/' | sed 's/^[[:space:]]*//' | cut -d/ -f1 | sort -u");
+                            + "| grep -E '^[[:space:]]+[a-zA-Z0-9._-]+/' | sed 's/^[[:space:]]*//' | sort -u");
             String userRaw = adb.shell("pm list packages -3");
             String sysRaw = adb.shell("pm list packages -s");
+            // Detect currently running/resumed foreground app so the green dot shows on Fire TV & Google TV too!
+            String topRaw = adb.shell(
+                    "dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity|mResumedActivity|ResumedActivity' | head -n 3; "
+                            + "dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' | head -n 2", 3000);
+            java.util.Set<String> runningPkgs = new java.util.HashSet<>();
+            Matcher rm = Pattern.compile("([a-zA-Z0-9._]{3,})/").matcher(topRaw);
+            while (rm.find()) runningPkgs.add(rm.group(1));
+            if (currentMedia != null && !currentMedia.appPackage.isEmpty()) {
+                runningPkgs.add(currentMedia.appPackage);
+            }
+            if (!lastActiveAppPkg.isEmpty()) {
+                runningPkgs.add(lastActiveAppPkg);
+            }
 
             java.util.Set<String> mainPkgs = new java.util.LinkedHashSet<>();
+            Map<String, String> compMap = new HashMap<>();
             for (String line : leanbackRaw.split("\\r?\\n")) {
-                String pkg = line.trim();
-                if (!pkg.isEmpty() && pkg.contains(".")) mainPkgs.add(pkg);
+                String comp = line.trim();
+                int slash = comp.indexOf('/');
+                if (slash > 0) {
+                    String pkg = comp.substring(0, slash).trim();
+                    if (!pkg.isEmpty() && pkg.contains(".")) {
+                        mainPkgs.add(pkg);
+                        if (!compMap.containsKey(pkg)) compMap.put(pkg, comp);
+                    }
+                }
             }
             for (String line : userRaw.split("\\r?\\n")) {
                 String t = line.trim();
@@ -1082,19 +1220,23 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
 
             List<AppItem> items = new ArrayList<>();
             for (String pkg : mainPkgs) {
-                items.add(new AppItem(pkg, TvAppLabels.appName(pkg), pkg, false, false));
+                String sub = runningPkgs.contains(pkg) ? "Running · " + pkg : pkg;
+                items.add(new AppItem(pkg, TvAppLabels.appName(pkg), sub, false, false));
             }
             for (String line : sysRaw.split("\\r?\\n")) {
                 String t = line.trim();
                 if (t.startsWith("package:")) {
                     String pkg = t.substring(8).trim();
                     if (!mainPkgs.contains(pkg)) {
-                        items.add(new AppItem(pkg, TvAppLabels.appName(pkg), pkg, true, false));
+                        String sub = runningPkgs.contains(pkg) ? "Running · " + pkg : pkg;
+                        items.add(new AppItem(pkg, TvAppLabels.appName(pkg), sub, true, false));
                     }
                 }
             }
             Collections.sort(items, (a, b) -> a.label.compareToIgnoreCase(b.label));
             mainHandler.post(() -> {
+                appComponents.clear();
+                appComponents.putAll(compMap);
                 loadedApps.clear();
                 loadedApps.addAll(items);
                 renderAppsGrid();
@@ -1232,6 +1374,14 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         }
         iconFrame.addView(icon, new android.widget.FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
 
+        if (item.sub != null && item.sub.contains("Running")) {
+            View runDot = new View(this);
+            runDot.setBackgroundResource(R.drawable.dot_status);
+            runDot.setBackgroundTintList(ColorStateList.valueOf(0xFF30D158));
+            android.widget.FrameLayout.LayoutParams rlp = new android.widget.FrameLayout.LayoutParams(dp(9), dp(9), Gravity.TOP | Gravity.START);
+            iconFrame.addView(runDot, rlp);
+        }
+
         if (isPinned) {
             ImageView pinDot = new ImageView(this);
             pinDot.setImageResource(R.drawable.ic_pin);
@@ -1273,14 +1423,30 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             toast("Opening " + label);
             return;
         }
+        if (TvProfile.TYPE_LG.equals(type)) {
+            lgClient.launchApp(id);
+            toast("Opening " + label);
+            return;
+        }
         if (TvProfile.TYPE_SAMSUNG.equals(type)) {
-            toast("Launch apps from Samsung menu");
+            samsungClient.launchApp(id);
+            toast("Opening " + label);
+            return;
+        }
+        if (TvProfile.TYPE_FIRE_TV.equals(type)) {
+            fireTvClient.launchAppComponent(id, appComponents.get(id));
+            toast("Opening " + label);
             return;
         }
         toolsHelper.withAdb(adb -> {
-            adb.shell("monkey -p " + id + " -c android.intent.category.LEANBACK_LAUNCHER 1 "
-                    + "|| monkey -p " + id + " -c android.intent.category.LAUNCHER 1 "
-                    + "|| monkey -p " + id + " 1");
+            String comp = appComponents.get(id);
+            if (comp != null && comp.contains("/")) {
+                adb.shell("am start -n " + AdbManager.shellQuote(comp));
+            } else {
+                adb.shell("monkey -p " + id + " -c android.intent.category.LEANBACK_LAUNCHER 1 "
+                        + "|| monkey -p " + id + " -c android.intent.category.LAUNCHER 1 "
+                        + "|| monkey -p " + id + " 1");
+            }
             mainHandler.post(() -> toast("Opening " + label));
         });
     }
@@ -1288,7 +1454,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     private void showAppActions(AppItem item) {
         boolean isPinned = prefs.getActivePinnedApps().contains(item.id);
         String pinLabel = isPinned ? "Unpin from Top" : "Pin to Top";
-        if (item.isRoku) {
+        if (item.isRoku || TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType()) || TvProfile.TYPE_LG.equals(prefs.getActiveTvType())) {
             new AlertDialog.Builder(this, R.style.GlassDialog)
                     .setTitle(item.label)
                     .setItems(new String[]{"Open " + item.label, pinLabel}, (d, i) -> {
@@ -1448,7 +1614,9 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         addGroupRow(g0, R.drawable.ic_timer, 0xFF64D2FF, "Sleep Timer", "Turn off TV automatically", toolsHelper::showSleepTimerDialog, tv -> toolsSleepSub = tv, true);
         addGroupRow(g0, R.drawable.ic_tv_input, 0xFF64D2FF, "HDMI & TV Inputs", "Jump straight to HDMI 1–4", this::handleInputsPressed, null, true);
         addGroupRow(g0, R.drawable.ic_brightness, 0xFFFFD60A, "Picture & Room Light", "TV picture menu & light check", toolsHelper::showBrightnessDialog, null, true);
-        addGroupRow(g0, R.drawable.ic_mirror, 0xFF0A84FF, "Mirror Phone Screen", "Show phone screen on TV", toolsHelper::showMirrorDialog, null, true);
+        addGroupRow(g0, R.drawable.ic_bolt, 0xFF30D158, "Boost / Free RAM", "Close idle apps & trim TV cache", toolsHelper::boostRam, null, true);
+        addGroupRow(g0, R.drawable.ic_mirror, 0xFF0A84FF, "Cast Photo / Video (DLNA)", "Send phone media to Samsung TV", this::pickCastMedia, null, true);
+        addGroupRow(g0, R.drawable.ic_mirror, 0xFF64D2FF, "Mirror Phone Screen", "Show phone screen on TV", toolsHelper::showMirrorDialog, null, true);
         addGroupRow(g0, R.drawable.ic_screenshot, 0xFF64D2FF, "Screenshot", "Save TV photo to phone gallery", toolsHelper::takeScreenshot, null, true);
         addGroupRow(g0, R.drawable.ic_record, 0xFFFF453A, "Record TV", "Save TV video clip (MP4)", toolsHelper::toggleRecording, tv -> toolsRecSub = tv, true);
         addGroupRow(g0, R.drawable.ic_power, 0xFFFF453A, "Power Options", "Sleep, restart or turn off TV", toolsHelper::showPowerDialog, null, true);
@@ -1491,7 +1659,13 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         addGroupRow(gAdv, R.drawable.ic_apk, 0xFFFF9F0A, "Install APK Package", "APK, APKS, XAPK & APKM installer", this::pickApkFile, null, true);
         addGroupRow(gAdv, R.drawable.ic_nav_apps, 0xFFFF453A, "Batch App Cleanup", "Disable or uninstall multiple apps", this::showBatchCleanupDialog, null, true);
         addGroupRow(gAdv, R.drawable.ic_dns, 0xFF30D158, "Ad Blocker & DNS", "AdGuard, Cloudflare, Google, Custom", toolsHelper::showDnsDialog, null, true);
-        addGroupRow(gAdv, R.drawable.ic_info, 0xFF8E8E93, "TV Info", "Model, RAM, storage & OS version", toolsHelper::showTvInfoDialog, null, true);
+        addGroupRow(gAdv, R.drawable.ic_info, 0xFF8E8E93, "TV Info", "Model, RAM, storage & OS version", () -> {
+            if (TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType())) {
+                toolsHelper.showSamsungInfoDialog(samsungClient.getLastDeviceInfo());
+            } else {
+                toolsHelper.showTvInfoDialog();
+            }
+        }, null, true);
         addGroupRow(gAdv, R.drawable.ic_terminal, 0xFFD1D1D6, "TV Terminal (ADB)", "Run shell commands on TV", () -> {
             navigatingToChild = true;
             startActivity(new Intent(this, AdbShellActivity.class));
@@ -1649,7 +1823,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         LinearLayout cCard = makeGroupCard();
         cCard.setPadding(dp(14), dp(8), dp(14), dp(14));
         TvProfile cur = prefs.getActiveTv();
-        EditText etHost = addSettingField(cCard, "Local TV IP Address", cur.host, "192.168.1.3", InputType.TYPE_TEXT_VARIATION_URI);
+        EditText etHost = addSettingField(cCard, "Local TV IP Address", cur.host, "192.168.1.x", InputType.TYPE_TEXT_VARIATION_URI);
         EditText etTs = addSettingField(cCard, "Remote Access IP (Tailscale, optional)", cur.tailscaleHost, "100.x.y.z", InputType.TYPE_TEXT_VARIATION_URI);
         Switch swTs = addSettingSwitch(cCard, "Prefer Tailscale remote route", prefs.isUseTailscale());
         EditText etMac = addSettingField(cCard, "Turn TV On Over Wi-Fi (MAC Address)", cur.mac, "AA:BB:CC:DD:EE:FF", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
@@ -1676,6 +1850,8 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         Switch swAutoKb = addSettingSwitch(fCard, "Auto-open keyboard for TV search", prefs.isAutoKeyboardEnabled());
         Switch swAutoPad = addSettingSwitch(fCard, "Auto-switch pad by TV app (D-pad/Mouse)", prefs.isAutoSwitchPadEnabled());
         swAutoPad.setOnCheckedChangeListener((b, on) -> prefs.setAutoSwitchPadEnabled(on));
+        Switch swAutoInput = addSettingSwitch(fCard, "Auto-switch TV input when picking Fire TV", prefs.isAutoSwitchInputEnabled());
+        swAutoInput.setOnCheckedChangeListener((b, on) -> prefs.setAutoSwitchInputEnabled(on));
         Switch swPhoneVol = addSettingSwitch(fCard, "Phone volume keys control TV", prefs.isPhoneVolControlsTv());
         Switch swCallPause = addSettingSwitch(fCard, "Auto-pause TV on incoming call", prefs.isPauseOnCallEnabled());
         swCallPause.setOnCheckedChangeListener((b, on) -> {
@@ -1801,7 +1977,12 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             active.host = etHost.getText().toString().trim();
             active.tailscaleHost = etTs.getText().toString().trim();
             active.mac = etMac.getText().toString().trim();
-            prefs.upsertAndActivateTv(active);
+            if (!active.host.isEmpty()) {
+                if ("No TV Added".equals(active.name)) {
+                    active.name = TvProfile.defaultNameForType(active.type);
+                }
+                prefs.upsertAndActivateTv(active);
+            }
             prefs.setUseTailscale(swTs.isChecked());
             prefs.setAutoKeyboardEnabled(swAutoKb.isChecked());
             prefs.setPhoneVolControlsTv(swPhoneVol.isChecked());
@@ -1964,10 +2145,21 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             if (TvProfile.TYPE_ANDROID_TV.equals(type)) {
                 mouseController.warmUp();
                 if (!AdbManager.isConnected()) connectAdbQuietly();
-            } else if (TvProfile.TYPE_FIRE_TV.equals(type) && !fireTvClient.isUsingUinput()) {
-                mouseController.warmUp();
-            } else if (TvProfile.TYPE_SAMSUNG.equals(type) && !samsungClient.isConnected()) {
-                samsungClient.connect(prefs.getActiveHost(), prefs.getActiveTv().samsungToken);
+            } else if (TvProfile.TYPE_FIRE_TV.equals(type)) {
+                if (fireTvClient.isConnected() && !fireTvClient.isUsingFastInput()) {
+                    mouseController.warmUp();
+                } else {
+                    toast("Fire TV pointer works in cursor apps (e.g. Silk Browser, Downloader)");
+                }
+            } else if (TvProfile.TYPE_LG.equals(type)) {
+                if (!lgClient.isConnected()) lgClient.connect(prefs.getActiveHost(), prefs.getActiveTv().lgClientKey);
+                else lgClient.ensurePointerSocket();
+                toast("LG Magic Remote Pointer active");
+            } else if (TvProfile.TYPE_SAMSUNG.equals(type)) {
+                if (!samsungClient.isConnected()) {
+                    samsungClient.connect(prefs.getActiveHost(), prefs.getActiveTv().samsungToken);
+                }
+                toast("Samsung pointer works inside supported apps (e.g. Browser)");
             }
         } else {
             mouseController.close();
@@ -2012,29 +2204,126 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         super.onBackPressed();
     }
 
-    // ---- TV Capabilities & Unified Living Room Routing ----
+    // ---- TV Capabilities & Dynamic Per-TV Brand Theme ----
     private void applyTvCapabilities() {
         String type = prefs.getActiveTvType();
         boolean supportsMouse = !TvProfile.TYPE_ROKU.equals(type);
         segMouse.setVisibility(supportsMouse ? View.VISIBLE : View.GONE);
         if (!supportsMouse && navMode == MODE_MOUSE) applyNavMode(MODE_TRACKPAD, false);
-        btnVoiceMic.setVisibility(TvProfile.TYPE_SAMSUNG.equals(type) ? View.INVISIBLE : View.VISIBLE);
+        btnVoiceMic.setVisibility(View.VISIBLE);
+        if (tvVoiceLabel != null) tvVoiceLabel.setVisibility(View.VISIBLE);
+        if (btnAppsAdd != null) {
+            btnAppsAdd.setText(TvProfile.TYPE_SAMSUNG.equals(type) ? "+ App ID" : "+ APK");
+        }
+        applyTvTheme(type);
+        rebuildTvQuickBar(type);
+    }
+
+    private void applyTvTheme(String type) {
+        activeTheme = TvTheme.forProfile(prefs.getActiveTv());
+        if (tvBrandLogo != null) tvBrandLogo.setImageResource(activeTheme.logoRes);
+        if (ivHomeIcon != null) ivHomeIcon.setImageTintList(ColorStateList.valueOf(activeTheme.accentColor));
+        if (btnStatusPill != null) {
+            GradientDrawable pill = new GradientDrawable();
+            pill.setCornerRadius(dp(21));
+            pill.setColor(0xFF141418);
+            pill.setStroke(Math.max(1, dp(1)), activeTheme.accentBorder);
+            btnStatusPill.setBackground(pill);
+        }
+        if (seekVolume != null) {
+            seekVolume.setProgressTintList(ColorStateList.valueOf(activeTheme.accentColor));
+            seekVolume.setThumbTintList(ColorStateList.valueOf(activeTheme.accentColor));
+        }
+        if (tabPages != null && tabPages[TAB_REMOTE] != null) {
+            GradientDrawable glow = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{activeTheme.padTopColor, 0xFF000000, 0xFF000000});
+            tabPages[TAB_REMOTE].setBackground(glow);
+        }
+        if (navIcons != null && navLabels != null) {
+            for (int i = 0; i < navIcons.length; i++) {
+                boolean act = (i == currentTab);
+                int c = act ? activeTheme.accentColor : 0xFF7D7D85;
+                navIcons[i].setImageTintList(ColorStateList.valueOf(c));
+                navLabels[i].setTextColor(c);
+            }
+        }
+    }
+
+    private void rebuildTvQuickBar(String type) {
+        if (tvQuickBar == null) return;
+        tvQuickBar.removeAllViews();
+        if (TvProfile.TYPE_FIRE_TV.equals(type)) {
+            tvQuickBar.setVisibility(View.VISIBLE);
+            addQuickKey(tvQuickBar, "Menu", RemoteKeyCode.KEYCODE_MENU, false);
+            TextView btnBoost = makeActionPill("Boost RAM", activeTheme.accentColor);
+            btnBoost.setTextSize(11f);
+            btnBoost.setOnClickListener(v -> {
+                haptics.tick(v);
+                animateTap(v);
+                toolsHelper.boostRam();
+            });
+            tvQuickBar.addView(btnBoost, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        } else if (TvProfile.TYPE_SAMSUNG.equals(type)) {
+            tvQuickBar.setVisibility(View.VISIBLE);
+            addQuickKey(tvQuickBar, "Menu", RemoteKeyCode.KEYCODE_MENU, false);
+            addQuickKey(tvQuickBar, "Source", RemoteKeyCode.KEYCODE_TV_INPUT, true);
+        } else if (TvProfile.TYPE_LG.equals(type)) {
+            tvQuickBar.setVisibility(View.VISIBLE);
+            addQuickKey(tvQuickBar, "Menu", RemoteKeyCode.KEYCODE_MENU, false);
+            addQuickKey(tvQuickBar, "Guide", RemoteKeyCode.KEYCODE_GUIDE, true);
+        } else {
+            tvQuickBar.setVisibility(View.GONE);
+        }
+    }
+
+    private void addQuickKey(LinearLayout bar, String label, int keyCode, boolean last) {
+        TextView tv = makeActionPill(label, activeTheme.accentColor);
+        tv.setTextSize(11f);
+        tv.setOnClickListener(v -> {
+            haptics.tick(v);
+            animateTap(v);
+            sendKey(keyCode, RemoteKeyCode.DIR_SHORT);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        if (!last) lp.setMarginEnd(dp(6));
+        bar.addView(tv, lp);
     }
 
     private float getActiveCursorNormX() {
-        return TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType()) ? samsungCursorX / 1920f : mouseController.getNormX();
+        String type = prefs.getActiveTvType();
+        if (TvProfile.TYPE_SAMSUNG.equals(type)) {
+            return samsungCursorX / (float) Math.max(1, samsungClient.getScreenWidth());
+        }
+        if (TvProfile.TYPE_FIRE_TV.equals(type) && fireTvClient.isUsingFastInput()) {
+            return fireTvClient.getNormX();
+        }
+        return mouseController.getNormX();
     }
 
     private float getActiveCursorNormY() {
-        return TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType()) ? samsungCursorY / 1080f : mouseController.getNormY();
+        String type = prefs.getActiveTvType();
+        if (TvProfile.TYPE_SAMSUNG.equals(type)) {
+            return samsungCursorY / (float) Math.max(1, samsungClient.getScreenHeight());
+        }
+        if (TvProfile.TYPE_FIRE_TV.equals(type) && fireTvClient.isUsingFastInput()) {
+            return fireTvClient.getNormY();
+        }
+        return mouseController.getNormY();
     }
 
     private void performMouseMoveNorm(float dxNorm, float dyNorm) {
         String type = prefs.getActiveTvType();
         if (TvProfile.TYPE_SAMSUNG.equals(type)) {
-            samsungCursorX = Math.max(0, Math.min(1920, samsungCursorX + Math.round(dxNorm * 1450f)));
-            samsungCursorY = Math.max(0, Math.min(1080, samsungCursorY + Math.round(dyNorm * 860f)));
+            int sw = samsungClient.getScreenWidth();
+            int sh = samsungClient.getScreenHeight();
+            samsungCursorX = Math.max(0, Math.min(sw, samsungCursorX + Math.round(dxNorm * sw * 0.75f)));
+            samsungCursorY = Math.max(0, Math.min(sh, samsungCursorY + Math.round(dyNorm * sh * 0.75f)));
             samsungClient.moveCursor(samsungCursorX, samsungCursorY);
+            return;
+        }
+        if (TvProfile.TYPE_LG.equals(type)) {
+            lgClient.movePointer(Math.round(dxNorm * 1450f), Math.round(dyNorm * 860f));
             return;
         }
         if (TvProfile.TYPE_FIRE_TV.equals(type)) {
@@ -2050,9 +2339,15 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     private void performMouseMovePixels(int dx, int dy) {
         String type = prefs.getActiveTvType();
         if (TvProfile.TYPE_SAMSUNG.equals(type)) {
-            samsungCursorX = Math.max(0, Math.min(1920, samsungCursorX + dx));
-            samsungCursorY = Math.max(0, Math.min(1080, samsungCursorY + dy));
+            int sw = samsungClient.getScreenWidth();
+            int sh = samsungClient.getScreenHeight();
+            samsungCursorX = Math.max(0, Math.min(sw, samsungCursorX + dx));
+            samsungCursorY = Math.max(0, Math.min(sh, samsungCursorY + dy));
             samsungClient.moveCursor(samsungCursorX, samsungCursorY);
+            return;
+        }
+        if (TvProfile.TYPE_LG.equals(type)) {
+            lgClient.movePointer(dx, dy);
             return;
         }
         if (TvProfile.TYPE_FIRE_TV.equals(type) && fireTvClient.moveMouse(dx, dy)) return;
@@ -2062,6 +2357,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     private void performMouseClick() {
         String type = prefs.getActiveTvType();
         if (TvProfile.TYPE_SAMSUNG.equals(type)) { samsungClient.leftClick(); return; }
+        if (TvProfile.TYPE_LG.equals(type)) { lgClient.clickPointer(); return; }
         if (TvProfile.TYPE_FIRE_TV.equals(type) && fireTvClient.mouseLeftClick()) return;
         mouseController.leftClick();
     }
@@ -2069,6 +2365,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     private void performMouseBack() {
         String type = prefs.getActiveTvType();
         if (TvProfile.TYPE_SAMSUNG.equals(type)) { samsungClient.rightClick(); return; }
+        if (TvProfile.TYPE_LG.equals(type)) { lgClient.sendKey(RemoteKeyCode.KEYCODE_BACK); return; }
         if (TvProfile.TYPE_FIRE_TV.equals(type) && fireTvClient.mouseRightClick()) return;
         mouseController.rightClick();
     }
@@ -2076,17 +2373,18 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     private void performMouseScroll(int wheelSteps) {
         String type = prefs.getActiveTvType();
         if (TvProfile.TYPE_SAMSUNG.equals(type)) { samsungClient.scroll(wheelSteps); return; }
-        if (TvProfile.TYPE_FIRE_TV.equals(type) && fireTvClient.mouseScroll(wheelSteps)) return;
+        if (TvProfile.TYPE_LG.equals(type)) { lgClient.scrollPointer(wheelSteps); return; }
         // YouTube TV, Netflix, Prime Video & JioHotstar ignore mouse REL_WHEEL — send D-pad scroll!
         String pkg = lastActiveAppPkg == null ? "" : lastActiveAppPkg.toLowerCase(Locale.US);
         if (pkg.contains("youtube") || pkg.contains("netflix") || pkg.contains("amazonvideo")
                 || pkg.contains("hotstar") || pkg.contains("sonyliv") || pkg.contains("dreamx")
-                || pkg.contains("launcher")) {
+                || pkg.contains("launcher") || pkg.contains("firebat") || pkg.contains("zee5")) {
             int key = wheelSteps > 0 ? RemoteKeyCode.KEYCODE_DPAD_UP : RemoteKeyCode.KEYCODE_DPAD_DOWN;
             int count = Math.min(3, Math.max(1, Math.abs(wheelSteps)));
             for (int i = 0; i < count; i++) sendKey(key, RemoteKeyCode.DIR_SHORT);
             return;
         }
+        if (TvProfile.TYPE_FIRE_TV.equals(type) && fireTvClient.mouseScroll(wheelSteps)) return;
         mouseController.scroll(wheelSteps);
     }
 
@@ -2105,6 +2403,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             if (TvProfile.TYPE_SAMSUNG.equals(target.type)) {
                 if (!samsungClient.isConnected()) samsungClient.connect(target.host, target.samsungToken);
                 samsungClient.sendKey(keyCode);
+                mainHandler.postDelayed(this::pollSamsungVolume, 450);
                 return;
             } else if (TvProfile.TYPE_ROKU.equals(target.type)) {
                 if (!rokuClient.isConnected()) rokuClient.connect(target.host);
@@ -2113,10 +2412,33 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             }
         }
         sendKey(keyCode, RemoteKeyCode.DIR_SHORT);
+        if (TvProfile.TYPE_SAMSUNG.equals(target.type)) {
+            mainHandler.postDelayed(this::pollSamsungVolume, 450);
+        }
+    }
+
+    private void pollSamsungVolume() {
+        TvProfile target = resolveVolumeTargetTv();
+        if (!TvProfile.TYPE_SAMSUNG.equals(target.type) || target.host.isEmpty()) return;
+        SamsungDlnaClient.getVolumeAndMute(target.host, (ok, vol, muted) -> {
+            if (ok) mainHandler.post(() -> renderVolume(vol, 100, muted));
+        });
     }
 
     private void applyAbsoluteVolume(int pct) {
         TvProfile target = resolveVolumeTargetTv();
+        if (TvProfile.TYPE_SAMSUNG.equals(target.type) && !target.host.isEmpty()) {
+            SamsungDlnaClient.setVolume(target.host, pct, (ok, detail) -> {
+                if (ok) mainHandler.post(() -> renderVolume(pct, 100, false));
+            });
+            prefs.updateTvVolume(target.id, pct, false);
+            return;
+        }
+        if (TvProfile.TYPE_LG.equals(target.type)) {
+            lgClient.setVolume(pct);
+            prefs.updateTvVolume(target.id, pct, false);
+            return;
+        }
         if (prefs.isSonyIpControlEnabled() && TvProfile.TYPE_ANDROID_TV.equals(target.type)) {
             SonyIpControlClient.setVolume(target.host, prefs.getSonyIpPort(), prefs.getSonyIpPsk(), pct, null);
             return;
@@ -2203,6 +2525,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             case TvProfile.TYPE_FIRE_TV: return fireTvClient.isConnected();
             case TvProfile.TYPE_ROKU: return rokuClient.isConnected();
             case TvProfile.TYPE_SAMSUNG: return samsungClient.isConnected();
+            case TvProfile.TYPE_LG: return lgClient.isConnected();
             default: return remoteClient.isConnected();
         }
     }
@@ -2212,18 +2535,21 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         fireTvClient.disconnect();
         rokuClient.disconnect();
         samsungClient.disconnect();
+        lgClient.disconnect();
     }
 
     private void sendTextActive(String text) {
         switch (prefs.getActiveTvType()) {
             case TvProfile.TYPE_FIRE_TV: fireTvClient.sendText(text); break;
             case TvProfile.TYPE_ROKU: rokuClient.sendText(text); break;
-            case TvProfile.TYPE_SAMSUNG: toast("Use on-screen keyboard on Samsung TV"); break;
+            case TvProfile.TYPE_SAMSUNG: samsungClient.sendText(text); break;
+            case TvProfile.TYPE_LG: lgClient.sendText(text); break;
             default: remoteClient.sendText(text); break;
         }
     }
 
     private void sendKey(int keyCode, int direction) {
+        lastUserInputMs = System.currentTimeMillis();
         switch (prefs.getActiveTvType()) {
             case TvProfile.TYPE_FIRE_TV:
                 if (!fireTvClient.isConnected()) { fireTvClient.connect(prefs.getActiveHost()); return; }
@@ -2236,6 +2562,10 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             case TvProfile.TYPE_SAMSUNG:
                 if (!samsungClient.isConnected()) { samsungClient.connect(prefs.getActiveHost(), prefs.getActiveTv().samsungToken); return; }
                 samsungClient.sendKey(keyCode);
+                return;
+            case TvProfile.TYPE_LG:
+                if (!lgClient.isConnected()) { lgClient.connect(prefs.getActiveHost(), prefs.getActiveTv().lgClientKey); return; }
+                lgClient.sendKey(keyCode);
                 return;
             default:
                 if (!remoteClient.isConnected()) {
@@ -2252,7 +2582,8 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         switch (prefs.getActiveTvType()) {
             case TvProfile.TYPE_FIRE_TV: fireTvClient.launchApp(link); break;
             case TvProfile.TYPE_ROKU: rokuClient.launchApp(link); break;
-            case TvProfile.TYPE_SAMSUNG: toast("Use Samsung TV menu for apps"); break;
+            case TvProfile.TYPE_SAMSUNG: samsungClient.launchApp(link); break;
+            case TvProfile.TYPE_LG: lgClient.launchApp(link); break;
             default: remoteClient.launchApp(link); break;
         }
     }
@@ -2299,6 +2630,20 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
 
     private void handleInputsPressed() {
         String type = prefs.getActiveTvType();
+        if (TvProfile.TYPE_LG.equals(type)) {
+            lgClient.queryInputs(inputs -> mainHandler.post(() -> {
+                if (inputs.isEmpty()) { toast("No external inputs reported by LG TV"); return; }
+                String[] names = new String[inputs.size()];
+                for (int i = 0; i < inputs.size(); i++) names[i] = inputs.get(i).label;
+                new AlertDialog.Builder(this, R.style.GlassDialog)
+                        .setTitle("Switch LG Input")
+                        .setItems(names, (d, which) -> {
+                            lgClient.switchInput(inputs.get(which).id);
+                            toast("Switching to " + names[which]);
+                        }).show();
+            }));
+            return;
+        }
         if (TvProfile.TYPE_SAMSUNG.equals(type) || TvProfile.TYPE_FIRE_TV.equals(type)) {
             sendKey(RemoteKeyCode.KEYCODE_TV_INPUT, RemoteKeyCode.DIR_SHORT);
             return;
@@ -2350,14 +2695,25 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             case TvProfile.TYPE_FIRE_TV:
                 pairingBanner.setVisibility(View.GONE);
                 fireTvClient.connect(primary);
+                if (prefs.isAutoSwitchInputEnabled()) autoSwitchHostInputForFireTv();
+                maybePromptFireTvVolumeLink(tv);
+                com.bravia.remote.widget.RemoteWidgetProvider.refreshAll(this);
                 return;
             case TvProfile.TYPE_ROKU:
                 pairingBanner.setVisibility(View.GONE);
                 rokuClient.connect(primary);
+                com.bravia.remote.widget.RemoteWidgetProvider.refreshAll(this);
                 return;
             case TvProfile.TYPE_SAMSUNG:
                 pairingBanner.setVisibility(View.GONE);
                 samsungClient.connect(primary, tv.samsungToken);
+                pollSamsungVolume();
+                com.bravia.remote.widget.RemoteWidgetProvider.refreshAll(this);
+                return;
+            case TvProfile.TYPE_LG:
+                pairingBanner.setVisibility(View.GONE);
+                lgClient.connect(primary, tv.lgClientKey);
+                com.bravia.remote.widget.RemoteWidgetProvider.refreshAll(this);
                 return;
             default:
                 if (!tv.paired) {
@@ -2391,7 +2747,9 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     }
 
     private void updatePairingBanner() {
-        boolean show = TvProfile.TYPE_ANDROID_TV.equals(prefs.getActiveTvType()) && !prefs.getActiveTv().paired;
+        boolean show = TvProfile.TYPE_ANDROID_TV.equals(prefs.getActiveTvType())
+                && !prefs.getActiveHost().isEmpty()
+                && !prefs.getActiveTv().paired;
         pairingBanner.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
@@ -2521,6 +2879,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         boolean supportsMouse = !TvProfile.TYPE_ROKU.equals(prefs.getActiveTvType());
         if (supportsMouse && (low.contains("browser") || low.contains("chrome") || low.contains("puffin")
                 || low.contains("tvbro") || low.contains("phlox") || low.contains("downloader")
+                || low.contains("cloud9") || low.contains("slate")
                 || low.contains("xplore") || low.contains("explorer") || low.contains("commander"))) {
             if (navMode != MODE_MOUSE) {
                 applyNavMode(MODE_MOUSE, false);
@@ -2578,6 +2937,14 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
                 .create();
 
         ExecutorService pingExec = Executors.newCachedThreadPool();
+        if (saved.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No TVs saved yet.\nTap Scan Wi-Fi or + Add TV below to connect your TV.");
+            empty.setTextColor(0xFF98989F);
+            empty.setTextSize(13f);
+            empty.setPadding(dp(4), dp(8), dp(4), dp(12));
+            list.addView(empty);
+        }
         for (TvProfile p : saved) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -2623,11 +2990,12 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
             // Parallel 250ms live ping dot!
             final int probePort = TvProfile.TYPE_FIRE_TV.equals(p.type) ? 5555
                     : (TvProfile.TYPE_ROKU.equals(p.type) ? 8060
-                    : (TvProfile.TYPE_SAMSUNG.equals(p.type) ? 8002 : 6466));
+                    : (TvProfile.TYPE_SAMSUNG.equals(p.type) ? 8002
+                    : (TvProfile.TYPE_LG.equals(p.type) ? 3001 : 6466)));
             pingExec.execute(() -> {
                 boolean up = false;
                 try (Socket s = new Socket()) {
-                    s.connect(new InetSocketAddress(p.host, probePort), 350);
+                    s.connect(new InetSocketAddress(p.host, probePort), 850);
                     up = true;
                 } catch (Exception ignored) {}
                 final boolean online = up;
@@ -2643,9 +3011,10 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
                 "Google TV / Android TV (Sony, TCL, Mi, Shield)",
                 "Amazon Fire TV (ADB port 5555)",
                 "Roku TV / Stick (ECP port 8060)",
-                "Samsung Tizen TV (WS 8001/8002)"
+                "Samsung Tizen TV (WS 8001/8002)",
+                "LG webOS TV (SSAP 3000/3001)"
         };
-        String[] typeIds = {TvProfile.TYPE_ANDROID_TV, TvProfile.TYPE_FIRE_TV, TvProfile.TYPE_ROKU, TvProfile.TYPE_SAMSUNG};
+        String[] typeIds = {TvProfile.TYPE_ANDROID_TV, TvProfile.TYPE_FIRE_TV, TvProfile.TYPE_ROKU, TvProfile.TYPE_SAMSUNG, TvProfile.TYPE_LG};
         new AlertDialog.Builder(this, R.style.GlassDialog)
                 .setTitle("Choose TV Type")
                 .setItems(types, (d, idx) -> {
@@ -2679,7 +3048,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
         View view = LayoutInflater.from(this).inflate(R.layout.dialog_discovery, null);
         TextView tvStatus = view.findViewById(R.id.tvScanStatus);
         LinearLayout list = view.findViewById(R.id.foundTvList);
-        tvStatus.setText("Scanning Wi-Fi for Google TV, Fire TV, Roku & Samsung…");
+        tvStatus.setText("Scanning Wi-Fi for Google TV, Sony, Fire TV, LG, Roku & Samsung…");
         AlertDialog dialog = new AlertDialog.Builder(this, R.style.GlassDialog)
                 .setView(view)
                 .setPositiveButton("+ Add Manually", (d, w) -> showAddTvManualDialog())
@@ -2813,7 +3182,7 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
     }
 
     private void showBatchCleanupDialog() {
-        if (TvProfile.TYPE_ROKU.equals(prefs.getActiveTvType()) || TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType())) {
+        if (TvProfile.TYPE_ROKU.equals(prefs.getActiveTvType()) || TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType()) || TvProfile.TYPE_LG.equals(prefs.getActiveTvType())) {
             toast("Batch cleanup works on Google TV & Fire TV");
             return;
         }
@@ -2872,6 +3241,97 @@ public final class MainActivity extends Activity implements TvRemoteClient.Liste
                 }))
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void launchPhoneSpeechSearch() {
+        try {
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search on " + prefs.getActiveTv().name);
+            startActivityForResult(i, REQ_SPEECH_TO_TEXT);
+        } catch (Exception e) {
+            sendKey(RemoteKeyCode.KEYCODE_SEARCH, RemoteKeyCode.DIR_SHORT);
+        }
+    }
+
+    private void pickCastMedia() {
+        TvProfile target = TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType())
+                ? prefs.getActiveTv()
+                : prefs.findFirstTvOfType(TvProfile.TYPE_SAMSUNG);
+        if (target == null || target.host.isEmpty()) {
+            toast("Add a Samsung TV first to cast via DLNA");
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*", "audio/*"});
+        startActivityForResult(i, REQ_PICK_CAST_MEDIA);
+    }
+
+    private void castMediaToSamsung(android.net.Uri uri) {
+        TvProfile target = TvProfile.TYPE_SAMSUNG.equals(prefs.getActiveTvType())
+                ? prefs.getActiveTv()
+                : prefs.findFirstTvOfType(TvProfile.TYPE_SAMSUNG);
+        if (target == null || target.host.isEmpty()) {
+            toast("No Samsung TV configured");
+            return;
+        }
+        toast("Casting media to " + target.name + "…");
+        SamsungDlnaClient.castMedia(this, target.host, uri, getContentResolver().getType(uri),
+                (ok, detail) -> mainHandler.post(() -> toast(detail)));
+    }
+
+    private void showAddSamsungAppDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), dp(4));
+        EditText etId = addSettingField(box, "Samsung App ID", "", "e.g. 3201907018807", InputType.TYPE_CLASS_TEXT);
+        EditText etName = addSettingField(box, "App Name", "", "e.g. JioHotstar", InputType.TYPE_CLASS_TEXT);
+        new AlertDialog.Builder(this, R.style.GlassDialog)
+                .setTitle("Add Custom Samsung App")
+                .setView(box)
+                .setPositiveButton("Add & Check", (d, w) -> {
+                    String id = etId.getText().toString().trim();
+                    String nm = etName.getText().toString().trim();
+                    if (id.isEmpty()) { toast("Enter App ID"); return; }
+                    prefs.addCustomSamsungApp(id, nm);
+                    loadTvApps();
+                    toast("Added " + (nm.isEmpty() ? id : nm));
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void maybePromptFireTvVolumeLink(TvProfile fireTv) {
+        if (fireTv.linkedVolumeTvId != null && !fireTv.linkedVolumeTvId.isEmpty()) return;
+        if (prefs.isVolumeLinkPrompted(fireTv.id)) return;
+        TvProfile samsung = prefs.findFirstTvOfType(TvProfile.TYPE_SAMSUNG);
+        if (samsung == null || samsung.host.isEmpty()) return;
+        prefs.setVolumeLinkPrompted(fireTv.id);
+        mainHandler.postDelayed(() -> {
+            if (!isVisible) return;
+            new AlertDialog.Builder(this, R.style.GlassDialog)
+                    .setTitle("Link Fire TV Volume?")
+                    .setMessage("Route Fire TV volume & mute buttons directly to " + samsung.name + "?")
+                    .setPositiveButton("Link", (d, w) -> {
+                        prefs.setTvLinkedVolumeId(fireTv.id, samsung.id);
+                        updateHeaderText();
+                        samsungClient.connect(samsung.host, samsung.samsungToken);
+                        pollSamsungVolume();
+                        toast("Fire TV volume linked to " + samsung.name);
+                    })
+                    .setNegativeButton("Not Now", null)
+                    .show();
+        }, 1200);
+    }
+
+    private void autoSwitchHostInputForFireTv() {
+        TvProfile hostTv = resolveVolumeTargetTv();
+        if (hostTv != null && TvProfile.TYPE_SAMSUNG.equals(hostTv.type) && !hostTv.host.isEmpty()) {
+            if (!samsungClient.isConnected()) samsungClient.connect(hostTv.host, hostTv.samsungToken);
+            mainHandler.postDelayed(() -> samsungClient.sendKey(RemoteKeyCode.KEYCODE_TV_INPUT), 400);
+        }
     }
 
     private void pickApkFile() {
